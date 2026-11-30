@@ -99,4 +99,6 @@ public interface OrderRepository extends JpaRepository<Order, Long>, JpaSpecific
     Optional<Order> findByOrderCode(Long orderCode);
 
     Optional<Order> findByPaymentLinkId(String id);
+
+    Optional<Order> findByIdempotencyKey(String idempotencyKey);
 }

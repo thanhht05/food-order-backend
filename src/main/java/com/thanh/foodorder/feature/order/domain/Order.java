@@ -64,6 +64,9 @@ public class Order {
     @Column(name = "expired_at")
     private Long expiredAt;
 
+    @Column(name = "idempotency_key", unique = true)
+    private String idempotencyKey;
+
     @PrePersist
     public void handleBeforeCreated() {
         this.createdAt = Instant.now();

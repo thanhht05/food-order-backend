@@ -3,6 +3,7 @@ package com.thanh.foodorder.feature.order.service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +38,7 @@ import com.thanh.foodorder.feature.order.enums.PaymentStatus;
 import com.thanh.foodorder.feature.order.repository.OrderDetailRepository;
 import com.thanh.foodorder.feature.order.repository.OrderRepository;
 import com.thanh.foodorder.feature.order.specification.OrderSpecification;
-import com.thanh.foodorder.feature.product.domain.Product;
+import com.thanh.foodorder.feature.product.repository.ProductRepository;
 import com.thanh.foodorder.feature.user.domain.Address;
 import com.thanh.foodorder.feature.user.domain.User;
 import com.thanh.foodorder.feature.user.service.UserService;
@@ -52,17 +53,19 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final CartDetailRepository cartDetailRepository;
     private final OrderDetailRepository orderDetailRepository;
+    private final ProductRepository productRepository;
     private final UserService userService;
     private final ApplicationEventPublisher eventPublisher;
 
     public OrderService(OrderRepository orderRepository, CartDetailRepository cartDetailRepository,
-            OrderDetailRepository orderDetailRepository,
+            OrderDetailRepository orderDetailRepository, ProductRepository productRepository,
             VoucherService voucherService, UserService userService,
             ApplicationEventPublisher eventPublisher) {
         this.orderRepository = orderRepository;
         this.voucherService = voucherService;
         this.cartDetailRepository = cartDetailRepository;
         this.orderDetailRepository = orderDetailRepository;
+        this.productRepository = productRepository;
 
         this.userService = userService;
         this.eventPublisher = eventPublisher;
@@ -259,8 +262,22 @@ public class OrderService {
 
     @Transactional
     public OrderResponseDTO placeOrder(CheckoutRequestDTO dto, User curUser) {
+        String idempotencyKey = (dto.getIdempotencyKey() != null && !dto.getIdempotencyKey().isBlank())
+                ? dto.getIdempotencyKey().trim()
+                : null;
 
-        List<CartDetail> cartDetails = cartDetailRepository.findByIdIn(dto.getCartDetailIds());
+        // 0. Idempotency check: return existing order if the same checkout request is retried
+        if (idempotencyKey != null) {
+            Optional<Order> existingOrder = orderRepository.findByIdempotencyKey(idempotencyKey);
+            if (existingOrder.isPresent() && existingOrder.get().getUser().getId().equals(curUser.getId())) {
+                Order order = existingOrder.get();
+                List<OrderDetail> existingDetails = orderDetailRepository.findByOrderIdWithProduct(order.getId());
+                return mapToOrderResponseDTO(order, existingDetails);
+            }
+        }
+
+        // Lock selected cart details to prevent concurrent double-submit from the same cart
+        List<CartDetail> cartDetails = cartDetailRepository.findByIdInForUpdate(dto.getCartDetailIds());
 
         // 1. Validate again
         validBeforePlaceOrder(curUser, cartDetails);
@@ -281,8 +298,19 @@ public class OrderService {
                     .divide(BigDecimal.valueOf(100)) // 30.000.000 / 100 = 300.000
                     .min(voucher.getMaxDiscount()); // maxDiscount = 100.000 => MIN(300.000, 100.000) =>
                                                     // 100.000=>discount = 100.000
-            // Update voucher usage
-            voucher.setUsageLimit(voucher.getUsageLimit() - 1);
+            // Atomically consume one voucher usage to prevent oversubscription
+            voucherService.consumeVoucherUsage(voucher);
+        }
+
+        // 2.5 Atomically reserve inventory in consistent product ID order to prevent deadlocks
+        List<CartDetail> sortedCartDetails = new ArrayList<>(cartDetails);
+        sortedCartDetails.sort(Comparator.comparing(cd -> cd.getProduct().getId()));
+        for (CartDetail cd : sortedCartDetails) {
+            int updated = productRepository.decreaseStock(cd.getProduct().getId(), cd.getQuantity());
+            if (updated == 0) {
+                throw new CommonException(ErrorCode.PRODUCT_OUT_OF_STOCK,
+                        "Product " + cd.getProduct().getId() + " does not have enough stock");
+            }
         }
 
         // 3. Create Order
@@ -306,6 +334,7 @@ public class OrderService {
                 .voucher(voucher)
                 .note(dto.getNote() != null ? dto.getNote() : "")
                 .address(address)
+                .idempotencyKey(idempotencyKey)
                 .build();
 
         Order order = createOrder(data);
@@ -315,12 +344,6 @@ public class OrderService {
 
         List<OrderDetail> savedOrderDetails = createOrderDetal(orderSaved, cartDetails, dto.getNote());
         orderSaved.setOrderDetails(savedOrderDetails);
-
-        // update sold
-        for (CartDetail cd : cartDetails) {
-
-            updateSoldQuantity(cd);
-        }
 
         // Clear cart details upon order creation for all payment methods
         cartDetailRepository.deleteAll(cartDetails);
@@ -343,6 +366,7 @@ public class OrderService {
         order.setNote(data.getNote());
         order.setAddress(data.getAddress());
         order.setPaymentMethod(data.getPaymentMethod());
+        order.setIdempotencyKey(data.getIdempotencyKey());
 
         return order;
     }
@@ -358,9 +382,6 @@ public class OrderService {
                     .price(cd.getPrice())
                     .note(note).build();
 
-            // Update inventory
-            Product p = cd.getProduct();
-            p.setQuantity(p.getQuantity() - cd.getQuantity());
             orderDetailsToSave.add(od);
         }
         return orderDetailRepository.saveAll(orderDetailsToSave);

@@ -15,4 +15,5 @@ public class CheckoutRequestDTO {
     private String note;
     private String paymentMethod;
     private Address shippingAddress;
+    private String idempotencyKey;
 }

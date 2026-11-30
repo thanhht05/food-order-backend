@@ -201,6 +201,24 @@ public class VoucherServiceTest {
 
             voucherService.checkVoucherBeforeApply(voucher, user);
         }
+
+        @Test
+        @DisplayName("consumeVoucherUsage - Succeeds when atomic decrement updates 1 row")
+        void consumeVoucherUsage_Success() {
+            when(voucherRepository.decrementUsageLimit(1L)).thenReturn(1);
+
+            voucherService.consumeVoucherUsage(voucher);
+
+            verify(voucherRepository, times(1)).decrementUsageLimit(1L);
+        }
+
+        @Test
+        @DisplayName("consumeVoucherUsage - Throws VOUCHER_FULLY_USED when atomic decrement updates 0 rows")
+        void consumeVoucherUsage_Exhausted_ThrowsException() {
+            when(voucherRepository.decrementUsageLimit(1L)).thenReturn(0);
+
+            assertThrows(CommonException.class, () -> voucherService.consumeVoucherUsage(voucher));
+        }
     }
 
     @Nested

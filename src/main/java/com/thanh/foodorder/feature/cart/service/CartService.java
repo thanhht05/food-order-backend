@@ -85,7 +85,6 @@ public class CartService {
             cart.getCartDetails().add(cartDetail);
 
         }
-        product.setQuantity(product.getQuantity() - request.getQuantity());
 
         cartRepository.save(cart);
         return mapToResponse(cart);

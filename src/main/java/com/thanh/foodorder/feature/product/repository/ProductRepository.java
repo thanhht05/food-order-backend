@@ -9,6 +9,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -81,5 +82,18 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
                    WHERE p.id IN :ids
                """)
      List<Product> findAllWithImagesByIdIn(@Param("ids") List<Long> ids);
+
+     /**
+      * Atomically decreases stock and increments sold count only when enough inventory exists.
+      */
+     @Modifying
+     @Query("""
+                   UPDATE Product p
+                   SET p.quantity = p.quantity - :qty,
+                       p.sold = p.sold + :qty
+                   WHERE p.id = :productId
+                     AND p.quantity >= :qty
+               """)
+     int decreaseStock(@Param("productId") Long productId, @Param("qty") int qty);
 
 }

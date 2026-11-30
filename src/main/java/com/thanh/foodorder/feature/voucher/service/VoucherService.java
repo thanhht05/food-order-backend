@@ -171,7 +171,15 @@ public class VoucherService {
 
     private boolean checkUsageVoucher(Voucher voucher) {
 
-        return voucher.getUsageLimit() == 0;
+        return voucher.getUsageLimit() <= 0;
+    }
+
+    public void consumeVoucherUsage(Voucher voucher) {
+        int updated = this.voucherRepository.decrementUsageLimit(voucher.getId());
+        if (updated == 0) {
+            throw new CommonException(ErrorCode.VOUCHER_FULLY_USED,
+                    "Voucher " + voucher.getCode() + " has been fully used.");
+        }
     }
 
     public void checkVoucherBeforeApply(Voucher voucher, User user) {

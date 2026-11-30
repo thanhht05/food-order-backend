@@ -28,5 +28,6 @@ public class CreateOrderData {
     private Voucher voucher;
     private String note;
     private Address address;
+    private String idempotencyKey;
 
 }

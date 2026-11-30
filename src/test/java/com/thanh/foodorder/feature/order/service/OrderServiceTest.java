@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -57,6 +59,7 @@ import com.thanh.foodorder.feature.order.enums.PaymentStatus;
 import com.thanh.foodorder.feature.order.repository.OrderDetailRepository;
 import com.thanh.foodorder.feature.order.repository.OrderRepository;
 import com.thanh.foodorder.feature.product.domain.Product;
+import com.thanh.foodorder.feature.product.repository.ProductRepository;
 import com.thanh.foodorder.feature.user.domain.Address;
 import com.thanh.foodorder.feature.user.domain.User;
 import com.thanh.foodorder.feature.user.service.UserService;
@@ -75,6 +78,9 @@ public class OrderServiceTest {
         @Mock
 
         private OrderDetailRepository orderDetailRepository;
+        @Mock
+
+        private ProductRepository productRepository;
         @Mock
 
         private UserService userService;
@@ -323,7 +329,8 @@ public class OrderServiceTest {
                                 .quantity(1)
                                 .build();
 
-                when(cartDetailRepository.findByIdIn(req.getCartDetailIds())).thenReturn(List.of(cd1));
+                when(cartDetailRepository.findByIdInForUpdate(req.getCartDetailIds())).thenReturn(List.of(cd1));
+                when(productRepository.decreaseStock(1L, 1)).thenReturn(1);
 
                 when(orderRepository.save(any(Order.class)))
                                 .thenReturn(order);
@@ -345,15 +352,87 @@ public class OrderServiceTest {
                 // Assert
                 assertNotNull(result);
 
+                verify(productRepository).decreaseStock(1L, 1);
                 verify(orderRepository).save(any(Order.class));
                 verify(orderDetailRepository).saveAll(anyList());
 
                 verify(eventPublisher)
                                 .publishEvent(any(OrderCreatedEvent.class));
 
-                verify(cartDetailRepository, never())
+                verify(cartDetailRepository)
                                 .deleteAll(anyList());
                 verify(voucherService, never()).getVoucherByCode(anyString());
+        }
+
+        @Test
+        void placeOrder_whenOutOfStock_shouldThrowAndNotCreateOrder() {
+                Cart cart = Cart.builder().id(1L).user(order.getUser()).build();
+                Product product = Product.builder().id(1L).name("Chicken").price(new BigDecimal(50000)).quantity(1)
+                                .build();
+                CartDetail cd = CartDetail.builder().id(1L).cart(cart).product(product).price(product.getPrice())
+                                .quantity(2).build();
+
+                CheckoutRequestDTO req = new CheckoutRequestDTO();
+                req.setCartDetailIds(List.of(1L));
+                req.setPaymentMethod("COD");
+                req.setShippingAddress(order.getAddress());
+
+                when(cartDetailRepository.findByIdInForUpdate(req.getCartDetailIds())).thenReturn(List.of(cd));
+                when(productRepository.decreaseStock(1L, 2)).thenReturn(0);
+
+                assertThrows(CommonException.class, () -> orderService.placeOrder(req, order.getUser()));
+
+                verify(orderRepository, never()).save(any(Order.class));
+                verify(orderDetailRepository, never()).saveAll(anyList());
+                verify(eventPublisher, never()).publishEvent(any());
+        }
+
+        @Test
+        void placeOrder_multipleItems_decreasesStockInAscendingProductIdOrder() {
+                Cart cart = Cart.builder().id(1L).user(order.getUser()).build();
+                Product p5 = Product.builder().id(5L).name("Tea").price(new BigDecimal(20000)).quantity(10).build();
+                Product p1 = Product.builder().id(1L).name("Burger").price(new BigDecimal(50000)).quantity(10).build();
+
+                CartDetail cd5 = CartDetail.builder().id(50L).cart(cart).product(p5).price(p5.getPrice()).quantity(2)
+                                .build();
+                CartDetail cd1 = CartDetail.builder().id(10L).cart(cart).product(p1).price(p1.getPrice()).quantity(1)
+                                .build();
+
+                CheckoutRequestDTO req = new CheckoutRequestDTO();
+                req.setCartDetailIds(List.of(50L, 10L));
+                req.setPaymentMethod("COD");
+                req.setShippingAddress(order.getAddress());
+
+                when(cartDetailRepository.findByIdInForUpdate(req.getCartDetailIds())).thenReturn(List.of(cd5, cd1));
+                when(productRepository.decreaseStock(1L, 1)).thenReturn(1);
+                when(productRepository.decreaseStock(5L, 2)).thenReturn(1);
+                when(orderRepository.save(any(Order.class))).thenReturn(order);
+                when(orderDetailRepository.saveAll(anyList())).thenReturn(List.of());
+
+                orderService.placeOrder(req, order.getUser());
+
+                InOrder lockOrder = inOrder(productRepository);
+                lockOrder.verify(productRepository).decreaseStock(1L, 1);
+                lockOrder.verify(productRepository).decreaseStock(5L, 2);
+        }
+
+        @Test
+        void placeOrder_whenDuplicateIdempotencyKey_returnsExistingOrderWithoutReservingStock() {
+                CheckoutRequestDTO req = new CheckoutRequestDTO();
+                req.setCartDetailIds(List.of(1L));
+                req.setIdempotencyKey("idem-key-123");
+
+                when(orderRepository.findByIdempotencyKey("idem-key-123")).thenReturn(Optional.of(order));
+                when(orderDetailRepository.findByOrderIdWithProduct(order.getId())).thenReturn(List.of());
+
+                OrderResponseDTO result = orderService.placeOrder(req, order.getUser());
+
+                assertNotNull(result);
+                assertEquals(order.getId(), result.getOrderId());
+                verify(cartDetailRepository, never()).findByIdInForUpdate(anyList());
+                verify(productRepository, never()).decreaseStock(any(), any(Integer.class));
+                verify(orderRepository, never()).save(any(Order.class));
+                verify(eventPublisher, never()).publishEvent(any());
         }
 
         @Test
@@ -364,7 +443,7 @@ public class OrderServiceTest {
                 req.setCartDetailIds(List.of(1L));
                 req.setPaymentMethod("QR");
 
-                when(cartDetailRepository.findByIdIn(req.getCartDetailIds()))
+                when(cartDetailRepository.findByIdInForUpdate(req.getCartDetailIds()))
                                 .thenReturn(List.of());
 
                 // Act & Assert
@@ -377,7 +456,7 @@ public class OrderServiceTest {
                                 exception.getMessage());
 
                 verify(cartDetailRepository)
-                                .findByIdIn(req.getCartDetailIds());
+                                .findByIdInForUpdate(req.getCartDetailIds());
 
                 verify(orderRepository, never())
                                 .save(any(Order.class));
@@ -414,7 +493,7 @@ public class OrderServiceTest {
                 req.setPaymentMethod("QR");
                 req.setCartDetailIds(List.of(1L));
 
-                when(cartDetailRepository.findByIdIn(req.getCartDetailIds()))
+                when(cartDetailRepository.findByIdInForUpdate(req.getCartDetailIds()))
                                 .thenReturn(List.of(cd1));
 
                 // Act & Assert
@@ -427,7 +506,7 @@ public class OrderServiceTest {
                                 exception.getMessage());
 
                 verify(cartDetailRepository)
-                                .findByIdIn(req.getCartDetailIds());
+                                .findByIdInForUpdate(req.getCartDetailIds());
 
                 verify(orderRepository, never())
                                 .save(any(Order.class));
