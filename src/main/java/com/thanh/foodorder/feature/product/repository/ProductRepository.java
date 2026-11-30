@@ -1,18 +1,20 @@
 package com.thanh.foodorder.feature.product.repository;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import com.thanh.foodorder.feature.category.domain.Category;
 import com.thanh.foodorder.feature.product.domain.Product;
+import com.thanh.foodorder.feature.product.enums.ProductStatus;
 
 @Repository
 public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpecificationExecutor<Product> {
@@ -35,21 +37,49 @@ public interface ProductRepository extends JpaRepository<Product, Long>, JpaSpec
 
      List<Product> findByNameContainingIgnoreCase(String name);
 
-     @org.springframework.data.jpa.repository.Query("""
+     @Query("""
                    SELECT p
                    FROM Product p
-                    LEFT JOIN FETCH p.lstImg
-                   WHERE (:keyword IS NULL
+                   LEFT JOIN FETCH p.category
+                   WHERE (p.status = :activeStatus OR p.status IS NULL)
+                     AND p.quantity > 0
+                     AND (:keyword IS NULL
                           OR LOWER(p.name) LIKE LOWER(CONCAT('%', :keyword, '%'))
                           OR LOWER(p.description) LIKE LOWER(CONCAT('%', :keyword, '%')))
                      AND (:category IS NULL
                           OR LOWER(p.category.name) = LOWER(:category))
-                     AND (:price IS NULL OR p.price <= :price)
-                   ORDER BY p.price ASC
+                     AND (:minPrice IS NULL OR p.price >= :minPrice)
+                     AND (:maxPrice IS NULL OR p.price <= :maxPrice)
                """)
-     List<Product> searchForAi(
+     List<Product> searchActiveProductsForAi(
                @Param("keyword") String keyword,
                @Param("category") String category,
-               @Param("price") Double price);
+               @Param("minPrice") BigDecimal minPrice,
+               @Param("maxPrice") BigDecimal maxPrice,
+               @Param("activeStatus") ProductStatus activeStatus,
+               Pageable pageable);
+
+     @Query("""
+                   SELECT p
+                   FROM Product p
+                   LEFT JOIN FETCH p.category
+                   WHERE (p.status = :activeStatus OR p.status IS NULL)
+                     AND p.quantity > 0
+                     AND (:category IS NULL
+                          OR LOWER(p.category.name) = LOWER(:category))
+                   ORDER BY p.sold DESC, p.price ASC
+               """)
+     List<Product> findTopBestSellersForAi(
+               @Param("category") String category,
+               @Param("activeStatus") ProductStatus activeStatus,
+               Pageable pageable);
+
+     @Query("""
+                   SELECT DISTINCT p
+                   FROM Product p
+                   LEFT JOIN FETCH p.lstImg
+                   WHERE p.id IN :ids
+               """)
+     List<Product> findAllWithImagesByIdIn(@Param("ids") List<Long> ids);
 
 }

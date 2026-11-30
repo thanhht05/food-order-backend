@@ -17,8 +17,6 @@ import com.thanh.foodorder.core.util.exception.CommonException;
 import com.thanh.foodorder.core.util.exception.ErrorCode;
 import com.thanh.foodorder.core.util.JwtUtil;
 import com.thanh.foodorder.core.util.UtilMethod;
-import com.thanh.foodorder.feature.ai.dto.ProductAiResponse;
-import com.thanh.foodorder.feature.ai.dto.ProductSearchCriteria;
 import com.thanh.foodorder.feature.category.domain.Category;
 import com.thanh.foodorder.feature.category.service.CategoryService;
 import com.thanh.foodorder.feature.product.domain.Product;
@@ -326,43 +324,6 @@ public class ProductService {
             throw new CommonException(ErrorCode.PRODUCT_OUT_OF_STOCK,
                     "Product " + product.getId() + " does not have enough stock");
         }
-    }
-
-    public List<ProductAiResponse> search(ProductSearchCriteria criteria) {
-
-        return productRepository.searchForAi(
-                normalize(criteria.keyword()),
-                normalize(criteria.category()),
-                criteria.price())
-                .stream()
-                .limit(10)
-                .map(this::toResponse)
-                .toList();
-    }
-
-    private ProductAiResponse toResponse(Product product) {
-        return new ProductAiResponse(
-                product.getId(),
-                product.getName(),
-                product.getPrice(),
-                getProductImage(product));
-    }
-
-    private String getProductImage(Product product) {
-        if (product.getLstImg() == null
-                || product.getLstImg().isEmpty()) {
-            return null;
-        }
-
-        return product.getLstImg().get(0).getImgName();
-    }
-
-    private String normalize(String value) {
-        if (value == null || value.isBlank()) {
-            return null;
-        }
-
-        return value.trim();
     }
 
     public void updateProductStatus(Long productId) {

@@ -1,207 +1,151 @@
 package com.thanh.foodorder.feature.ai.service;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.stereotype.Service;
+
 import com.thanh.foodorder.feature.ai.dto.AiChatResponse;
-import com.thanh.foodorder.feature.ai.dto.GroqMessage;
-import com.thanh.foodorder.feature.ai.dto.GroqRequest;
-import com.thanh.foodorder.feature.ai.dto.GroqResponse;
 import com.thanh.foodorder.feature.ai.dto.ProductAiResponse;
-import com.thanh.foodorder.feature.ai.dto.ProductSearchCriteria;
-import com.thanh.foodorder.feature.product.service.ProductService;
+import com.thanh.foodorder.feature.ai.tool.FoodOrderTools;
+import com.thanh.foodorder.feature.product.domain.Product;
+import com.thanh.foodorder.feature.product.repository.ProductRepository;
 
+import lombok.extern.log4j.Log4j2;
+
+/**
+ * Orchestrates food recommendation chat using Spring AI tool calling.
+ */
 @Service
+@Log4j2
 public class AiService {
-        private final ObjectMapper objectMapper;
-        private final ProductService productService;
 
-        public AiService(ObjectMapper objectMapper, ProductService productService,
-                        RestClient.Builder restClientBuilder) {
-                this.objectMapper = objectMapper;
-                this.productService = productService;
-                this.restClient = restClientBuilder.build();
+    private static final int MAX_RECOMMENDED_PRODUCTS = 4;
+    private static final String FALLBACK_ERROR_MESSAGE = "Xin lỗi, hệ thống tư vấn hiện đang bận. Vui lòng thử lại sau!";
 
+    // Matches the trailing product ID marker emitted by the assistant, e.g. [PRODUCT_IDS: 1, 7, 9]
+    private static final Pattern PRODUCT_IDS_PATTERN = Pattern.compile("(?i)\\[PRODUCT_IDS:\\s*([^\\]]*)\\]");
+
+    private static final String USER_PROMPT_TEMPLATE = """
+            Yêu cầu của khách hàng:
+            {userMessage}
+
+            Hướng dẫn trả lời:
+            - Nếu khách hỏi về món ăn, hãy gọi các công cụ có sẵn để tra cứu món thật trong hệ thống rồi tư vấn bằng văn bản tiếng Việt bình thường (KHÔNG trả về JSON, KHÔNG gọi công cụ nào ngoài các công cụ đã cung cấp).
+            - Ở dòng cuối cùng của câu trả lời, luôn ghi đúng 1 dòng theo mẫu: [PRODUCT_IDS: id1, id2] chứa tối đa 4 ID sản phẩm thật mà bạn vừa gợi ý (nếu không gợi ý món nào thì ghi [PRODUCT_IDS:]).
+            """;
+
+    private final ChatClient chatClient;
+    private final FoodOrderTools foodOrderTools;
+    private final ProductRepository productRepository;
+
+    public AiService(
+            ChatClient foodOrderChatClient,
+            FoodOrderTools foodOrderTools,
+            ProductRepository productRepository) {
+        this.chatClient = foodOrderChatClient;
+        this.foodOrderTools = foodOrderTools;
+        this.productRepository = productRepository;
+    }
+
+    public AiChatResponse getChatResponse(String userMessage) {
+        if (userMessage == null || userMessage.isBlank()) {
+            return new AiChatResponse(
+                    "Bạn hãy nhập món ăn hoặc nhu cầu bạn muốn tìm để Shop của chúng tôi tư vấn nhé!",
+                    List.of());
         }
 
-        @Value("${groq.api.url}")
-        private String apiUrl;
+        try {
+            String rawContent = chatClient.prompt()
+                    .user(u -> u.text(USER_PROMPT_TEMPLATE)
+                            .param("userMessage", userMessage.trim()))
+                    .tools(foodOrderTools)
+                    .call()
+                    .content();
 
-        @Value("${groq.api.key}")
-        private String apiKey;
+            if (rawContent == null || rawContent.isBlank()) {
+                return new AiChatResponse(FALLBACK_ERROR_MESSAGE, List.of());
+            }
 
-        @Value("${groq.api.model}")
-        private String model;
+            return parseAgentResponse(rawContent);
+        } catch (Exception e) {
+            log.error("Failed to generate AI recommendation response", e);
+            return new AiChatResponse(FALLBACK_ERROR_MESSAGE, List.of());
+        }
+    }
 
-        private final RestClient restClient;
+    private AiChatResponse parseAgentResponse(String rawContent) {
+        Matcher matcher = PRODUCT_IDS_PATTERN.matcher(rawContent);
+        List<Long> productIds = List.of();
 
-        public AiChatResponse getChatResponse(String userMessage) {
-
-                try {
-                        ProductSearchCriteria criteria = extractCriteria(userMessage); // convert user message to DTO
-
-                        List<ProductAiResponse> products = productService.search(criteria); // get product from db
-
-                        if (products.isEmpty()) {
-                                return new AiChatResponse(
-                                                "Xin lỗi, tôi chưa tìm thấy món ăn phù hợp "
-                                                                + "với yêu cầu của bạn.",
-                                                List.of());
-                        }
-
-                        String aiMessage = generateRecommendation(userMessage, products); // get result from AI
-
-                        return new AiChatResponse(
-                                        aiMessage,
-                                        products);
-
-                } catch (Exception e) {
-                        e.printStackTrace();
-
-                        return new AiChatResponse(
-                                        "Xin lỗi, hệ thống tư vấn hiện đang bận. "
-                                                        + "Vui lòng thử lại sau!",
-                                        List.of());
-                }
+        if (matcher.find()) {
+            productIds = extractProductIds(matcher.group(1));
         }
 
-        /*
-         * Given products:
-         * {
-         * Long id,
-         * String name,
-         * Double price,
-         * String category,
-         * String description
-         * }
-         * and user prompt: User Prompt -> "I want spicy chicken under 100k"
-         */
-
-        private String generateRecommendation(
-                        String userMessage,
-                        List<ProductAiResponse> products) throws JsonProcessingException {
-
-                String productJson = objectMapper.writeValueAsString(products);// convert list product to JSON
-
-                String systemPrompt = """
-                                Bạn là nhân viên tư vấn của ứng dụng đặt đồ ăn.
-
-                                Quy tắc bắt buộc:
-                                - Xưng hô với khách hàng là "bạn" và xưng là "Shop của chúng tôi" (ví dụ: Shop của chúng tôi giúp có sản phẩm xxx phù hợp với yêu cầu bảu bạn )
-                                - Chỉ được tư vấn sản phẩm có trong danh sách được cung cấp.
-                                - Không tự tạo thêm món ăn.
-                                - Chỉ đưa ra 4 sản phẩm.
-                                - Phải ghi rõ tên sản phẩm không cần ghi giá sản phẩm.
-                                - Giải thích ngắn gọn vì sao sản phẩm phù hợp.
-                                - Trả lời bằng tiếng Việt.
-                                - Giọng văn thân thiện, ngắn gọn.
-                                """;
-
-                String userPrompt = """
-                                Yêu cầu của khách hàng:
-                                %s
-
-                                Danh sách sản phẩm lấy từ database:
-                                %s
-                                """.formatted(userMessage, productJson);
-
-                GroqRequest request = new GroqRequest(
-                                model,
-                                List.of(
-                                                new GroqMessage("system", systemPrompt),
-                                                new GroqMessage("user", userPrompt)));
-
-                GroqResponse response = restClient.post()
-                                .uri(apiUrl)
-                                .header("Authorization", "Bearer " + apiKey)
-                                .header("Content-Type", "application/json")
-                                .body(request)
-                                .retrieve()
-                                .body(GroqResponse.class);
-
-                if (response == null
-                                || response.choices() == null
-                                || response.choices().isEmpty()
-                                || response.choices().get(0).message() == null) {
-                        throw new RuntimeException(
-                                        "Groq không trả về nội dung tư vấn");
-                }
-
-                String content = response.choices()// ai will response many choices. SO get 0 to get firt response
-                                .get(0)
-                                .message()
-                                .content();
-
-                if (content == null || content.isBlank()) {
-                        throw new RuntimeException(
-                                        "Nội dung tư vấn bị rỗng");
-                }
-
-                return content;
+        String cleanedMessage = PRODUCT_IDS_PATTERN.matcher(rawContent).replaceAll("").trim();
+        if (cleanedMessage.isEmpty()) {
+            cleanedMessage = rawContent.trim();
         }
 
-        private ProductSearchCriteria extractCriteria(String userMessage) { // AI query extraction into DTO
-                                                                            // SeatchCriteria
+        List<ProductAiResponse> products = resolveProducts(productIds);
+        return new AiChatResponse(cleanedMessage, products);
+    }
 
-                String systemPrompt = """
-                                Bạn có nhiệm vụ phân tích yêu cầu tìm món ăn.
-
-                                Chỉ trả về JSON hợp lệ, không giải thích, không markdown.
-
-                                Cấu trúc:
-                                {
-                                  "keyword": string hoặc null,
-                                  "category": string hoặc null,
-                                  "price": number hoặc null
-                                }
-
-                                Quy tắc:
-                                - "dưới 100 nghìn" nghĩa là price <= 100000.
-                                - "trên 50 nghìn" nghĩa là price >= 50000.
-                                - keyword là tên món hoặc đặc điểm món.
-                                - Nếu không có dữ liệu thì trả về null.
-                                """;
-
-                GroqRequest request = new GroqRequest(
-                                model,
-                                List.of(
-                                                new GroqMessage("system", systemPrompt),
-                                                new GroqMessage("user", userMessage)));
-
-                GroqResponse response = restClient.post()
-                                .uri(apiUrl)
-                                .header("Authorization", "Bearer " + apiKey)
-                                .header("Content-Type", "application/json")
-                                .body(request)
-                                .retrieve()
-                                .body(GroqResponse.class);
-
-                if (response == null
-                                || response.choices() == null
-                                || response.choices().isEmpty()
-                                || response.choices().get(0).message() == null) {
-                        throw new RuntimeException("Không thể phân tích yêu cầu người dùng");
-                }
-
-                String json = response.choices()
-                                .get(0)
-                                .message()
-                                .content();
-
-                try {
-                        // Deserialize JSON response into Java object
-                        return objectMapper.readValue(
-                                        json,
-                                        ProductSearchCriteria.class);
-                } catch (JsonProcessingException e) {
-                        throw new RuntimeException(
-                                        "AI trả về JSON không hợp lệ: " + json,
-                                        e);
-                }
+    private List<Long> extractProductIds(String rawIds) {
+        if (rawIds == null || rawIds.isBlank()) {
+            return List.of();
         }
+        return Arrays.stream(rawIds.split(","))
+                .map(String::trim)
+                .map(this::tryParseLong)
+                .filter(Objects::nonNull)
+                .distinct()
+                .limit(MAX_RECOMMENDED_PRODUCTS)
+                .toList();
+    }
+
+    private Long tryParseLong(String token) {
+        if (token.isEmpty()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(token);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private List<ProductAiResponse> resolveProducts(List<Long> productIds) {
+        if (productIds == null || productIds.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, Product> productsById = productRepository.findAllWithImagesByIdIn(productIds)
+                .stream()
+                .collect(Collectors.toMap(Product::getId, Function.identity(), (first, second) -> first));
+
+        return productIds.stream()
+                .map(productsById::get)
+                .filter(Objects::nonNull)
+                .map(this::toProductAiResponse)
+                .toList();
+    }
+
+    private ProductAiResponse toProductAiResponse(Product product) {
+        String imageName = (product.getLstImg() == null || product.getLstImg().isEmpty())
+                ? null
+                : product.getLstImg().get(0).getImgName();
+        return new ProductAiResponse(
+                product.getId(),
+                product.getName(),
+                product.getPrice(),
+                imageName);
+    }
 }
