@@ -527,7 +527,7 @@ public class OrderServiceTest {
                 WebhookData data = new WebhookData();
                 data.setAmount(120000L);
 
-                when(orderRepository.findByOrderCode(orderCode))
+                when(orderRepository.findByOrderCodeForUpdate(orderCode))
                                 .thenReturn(Optional.of(order));
 
                 when(orderRepository.save(any(Order.class)))
@@ -539,10 +539,28 @@ public class OrderServiceTest {
                 // Assert
                 assertEquals(PaymentStatus.PAID, order.getPaymentStatus());
 
+                verify(orderRepository).findByOrderCodeForUpdate(orderCode);
                 verify(orderRepository).save(order);
 
                 verify(eventPublisher)
                                 .publishEvent(any(OrderPaidEvent.class));
+        }
+
+        @Test
+        void handlePayment_whenAlreadyPaid_returnsIdempotentlyWithoutPublishingEvent() {
+                Long orderCode = 123456L;
+                order.setPaymentStatus(PaymentStatus.PAID);
+
+                WebhookData data = new WebhookData();
+                data.setAmount(120000L);
+
+                when(orderRepository.findByOrderCodeForUpdate(orderCode)).thenReturn(Optional.of(order));
+
+                orderService.handlePayment(orderCode, data);
+
+                verify(orderRepository).findByOrderCodeForUpdate(orderCode);
+                verify(orderRepository, never()).save(any(Order.class));
+                verify(eventPublisher, never()).publishEvent(any());
         }
 
         @Test

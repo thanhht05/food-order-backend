@@ -131,9 +131,8 @@ public class OrderService {
             return;
         }
 
-        // 2. Safely look up order by orderCode (don't throw 400 if order does not
-        // exist)
-        Optional<Order> orderOpt = orderRepository.findByOrderCode(orderCode);
+        // 2. Safely look up and lock order by orderCode to serialize concurrent PayOS webhooks
+        Optional<Order> orderOpt = orderRepository.findByOrderCodeForUpdate(orderCode);
         if (orderOpt.isEmpty()) {
             log.warn("PayOS webhook orderCode not found in DB: {}", orderCode);
             return;
