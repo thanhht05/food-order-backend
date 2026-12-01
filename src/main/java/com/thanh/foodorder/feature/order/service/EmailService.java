@@ -1,14 +1,18 @@
 package com.thanh.foodorder.feature.order.service;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import lombok.extern.log4j.Log4j2;
 
 @Service
+@Log4j2
 public class EmailService {
     private final JavaMailSender javaMailSender;
     @Value("${spring.mail.username}")
@@ -18,6 +22,7 @@ public class EmailService {
         this.javaMailSender = javaMailSender;
     }
 
+    @Async("emailTaskExecutor")
     public void sendOrderInvoiceEmail(String toEmail, String subject, String htmlBody) {
         try {
             MimeMessage message = javaMailSender.createMimeMessage();
@@ -30,9 +35,9 @@ public class EmailService {
             helper.setText(htmlBody, true); // Enable HTML formatting
 
             javaMailSender.send(message);
-            System.out.println("Hóa đơn đơn hàng đã được gửi tới: " + toEmail);
-        } catch (MessagingException e) {
-            System.err.println("Lỗi gửi mail hóa đơn: " + e.getMessage());
+            log.info("Order invoice email sent to: {}", toEmail);
+        } catch (MessagingException | MailException e) {
+            log.error("Failed to send order invoice email to {}: {}", toEmail, e.getMessage(), e);
         }
     }
 }

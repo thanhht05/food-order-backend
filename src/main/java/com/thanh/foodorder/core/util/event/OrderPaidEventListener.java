@@ -1,5 +1,6 @@
 package com.thanh.foodorder.core.util.event;
 
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.Locale;
 
@@ -68,10 +69,12 @@ public class OrderPaidEventListener {
 
     private String buildInvoiceHtml(Order order) {
         StringBuilder itemsHtml = new StringBuilder();
+        NumberFormat currencyFormat = NumberFormat.getInstance(Locale.forLanguageTag("vi-VN"));
 
         // Iterate through ordered items to build table rows
         // in HTML invoice table
         for (OrderDetail item : order.getOrderDetails()) {
+            BigDecimal lineTotal = item.getPrice().multiply(BigDecimal.valueOf(item.getQuantity()));
             itemsHtml.append("<tr>")
                     .append("<td style='padding: 8px; border-bottom: 1px solid #ddd;'>")
                     .append(item.getProduct().getName())
@@ -79,8 +82,7 @@ public class OrderPaidEventListener {
                     .append("<td style='padding: 8px; border-bottom: 1px solid #ddd; text-align: center;'>")
                     .append(item.getQuantity()).append("</td>")
                     .append("<td style='padding: 8px; border-bottom: 1px solid #ddd; text-align: right;'>")
-                    .append(NumberFormat.getInstance(new Locale("vi", "VN"))
-                            .format(order.getTotalPrice()))
+                    .append(currencyFormat.format(lineTotal))
                     .append("đ</td>")
                     .append("</tr>");
         }
@@ -104,8 +106,7 @@ public class OrderPaidEventListener {
                 + "    </tbody>"
                 + "  </table>"
                 + "  <h3 style='text-align: right; margin-top: 20px; color: #ff4757;'>Tổng thanh toán: "
-                + NumberFormat.getInstance(new Locale("vi", "VN"))
-                        .format(order.getTotalPrice())
+                + currencyFormat.format(order.getTotalPrice())
                 + "đ</h3>"
                 + "  <p style='margin-top: 30px; font-size: 12px; color: #777; text-align: center;'>Nếu có bất kỳ thắc mắc nào, vui lòng liên hệ hotline 0898173004"
                 + "</div>";
