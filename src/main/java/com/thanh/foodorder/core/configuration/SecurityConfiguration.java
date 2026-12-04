@@ -52,9 +52,11 @@ public class SecurityConfiguration {
         http
                 .csrf(csrf -> csrf.disable())
                 .authorizeHttpRequests(auth -> auth
-                        // 1. Public read-only access for products and categories
+                        // 1. Public read-only access for products, categories, active banners, and active popups
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/products/**").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/categories/**").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/banners/active").permitAll()
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/v1/popups/active").permitAll()
 
                         // 2. Public authentication endpoints
                         .requestMatchers(

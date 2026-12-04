@@ -22,9 +22,10 @@ public class UploadController {
 
     @PostMapping("/upload")
     public ResponseEntity<ImgResponseDTO> uploadImage(
-            @RequestParam("file") MultipartFile file) {
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(name = "folder", defaultValue = "food-order/products") String folder) {
 
-        ImgResponseDTO imageUrl = cloudinaryService.uploadImage(file, "food-order/products");
+        ImgResponseDTO imageUrl = cloudinaryService.uploadImage(file, folder);
 
         return ResponseEntity.ok(imageUrl);
     }

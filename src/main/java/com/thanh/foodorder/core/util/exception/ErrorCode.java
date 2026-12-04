@@ -67,7 +67,12 @@ public enum ErrorCode {
     AI_PARSE_FAILED("ERR_AI_PARSE_FAILED", "Failed to parse user request"),
 
     // 8. Rate Limiting
-    TOO_MANY_REQUESTS("ERR_TOO_MANY_REQUESTS", "Too many requests. Please try again later.");
+    TOO_MANY_REQUESTS("ERR_TOO_MANY_REQUESTS", "Too many requests. Please try again later."),
+
+    // 9. Banner & Popup
+    BANNER_NOT_FOUND("ERR_BANNER_NOT_FOUND", "Banner not found"),
+    POPUP_NOT_FOUND("ERR_POPUP_NOT_FOUND", "Popup not found"),
+    INVALID_SCHEDULE_RANGE("ERR_INVALID_SCHEDULE_RANGE", "End time must be after start time");
 
     private final String code;
     private final String message;

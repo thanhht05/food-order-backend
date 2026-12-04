@@ -46,6 +46,7 @@ dependencies {
     runtimeOnly("io.jsonwebtoken:jjwt-jackson:0.11.5")
 	implementation("com.bucket4j:bucket4j-core:8.10.1")
 	implementation("com.github.ben-manes.caffeine:caffeine:3.1.8")
+	implementation("org.modelmapper:modelmapper:3.2.2")
 	compileOnly("org.projectlombok:lombok")
 	developmentOnly("org.springframework.boot:spring-boot-devtools")
 	runtimeOnly("com.mysql:mysql-connector-j")
